@@ -1,5 +1,16 @@
 const API = {
     url: new URL("../data/menu.json", import.meta.url).href,
+    endpoint: "/auth/",
+    async makePostRequest(url, user) {
+        const response = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(user)
+        });
+        return response.json();
+    },
+    login: user => API.makePostRequest(API.endpoint + "login", user),
+    register: user => API.makePostRequest(API.endpoint + "register", user),
     fetchMenu: async () => {
         const result = await fetch(API.url);
         if (!result.ok) {

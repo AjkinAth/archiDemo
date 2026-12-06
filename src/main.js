@@ -2,6 +2,7 @@ import Store from './services/Store.js';
 import { loadData } from "./services/Order.js";
 import router from './services/Router.js';
 import { addToCart } from './services/Order.js';
+import Auth from './services/Auth.js';
 import './components/MenuPage.js';
 import './components/ProductItem.js';
 import './components/DetailsPage.js';
@@ -12,6 +13,10 @@ window.addEventListener("DOMContentLoaded", () => {
   window.app = {};
   app.store = Store;
   app.router = router;
+  window.Auth = Auth;
+  document.addEventListener("routechanged", ({ detail }) => {
+    if (detail.to === "/login") void Auth.autoLogin();
+  });
   router.init();
   loadData();
 
