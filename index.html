@@ -34,6 +34,11 @@
         <h1 id="account_heading" tabindex="-1">Your account</h1>
         <p id="account_name"></p>
         <p id="account_email"></p>
+        <section id="webauthn">
+          <button type="button" onclick="Auth.addWebAuthn()">Add Authenticator / Passkey</button>
+          <p role="status"></p>
+        </section>
+        <section id="mfa-manager" aria-label="Manage authentication methods"></section>
         <button type="button" onclick="Auth.logout()">Log out</button>
       </section>
     </template>
@@ -43,26 +48,27 @@
         <h1 id="login_heading" tabindex="-1">Log in</h1>
         <form id="formLogin" method="post" onsubmit="Auth.login(event)">
           <fieldset>
-            <div id="g_id_onload"
-              data-client_id="223291512749-i2vrrhhn5cigghvujpv81j8m2jhgksit.apps.googleusercontent.com" data-context="signin" data-ux_mode="popup"
-              data-callback="loginFromGoogle" data-auto_select="false"
-              data-auto_prompt="false" data-itp_support="false"></div>
-            <div class="g_id_signin" data-type="standard" data-shape="rectangular"
-              data-theme="outline" data-text="signin_with" data-size="medium"
-              data-logo_alignment="left"></div>
             <label for="login_email">E-mail</label>
             <input id="login_email" name="email" type="email" placeholder="email"
-              required autocomplete="username webauthn">
+              required maxlength="254" autocomplete="username webauthn">
             <section hidden id="login_section_password">
               <label for="login_password">Password</label>
               <input type="password" id="login_password" name="password"
                 autocomplete="current-password webauthn">
             </section>
             <section hidden id="login_section_webauthn">
-              <a href="#" class="navlink" onclick="event.preventDefault(); Auth.webAuthnLogin(event)">Log in with your Authenticator</a>
+              <a href="#" class="navlink" onclick="event.preventDefault(); Auth.webAuthnLogin()">Log in with your Authenticator</a>
             </section>
           </fieldset>
           <button type="submit">Continue</button>
+
+          <div id="g_id_onload"
+            data-client_id="223291512749-i2vrrhhn5cigghvujpv81j8m2jhgksit.apps.googleusercontent.com" data-context="signin" data-ux_mode="popup"
+            data-callback="loginFromGoogle" data-auto_select="false"
+            data-auto_prompt="false" data-itp_support="false"></div>
+          <div class="g_id_signin" data-type="standard" data-shape="rectangular"
+            data-theme="outline" data-text="signin_with" data-size="medium"
+            data-logo_alignment="left"></div>
           <p role="status"></p>
           <p><a href="/register" class="navlink">Register a new account instead</a></p>
         </form>
@@ -75,13 +81,14 @@
         <form id="formRegister" method="post" onsubmit="Auth.register(event)">
           <fieldset>
             <label for="register_name">Name</label>
-            <input id="register_name" name="name" placeholder="Name" required autocomplete="name">
+            <input id="register_name" name="name" placeholder="Name" required maxlength="100" autocomplete="name">
             <label for="register_email">E-mail (your username)</label>
             <input id="register_email" name="email" placeholder="Email"
-              required type="email" autocomplete="username">
+              required maxlength="254" type="email" autocomplete="username">
             <label for="register_password">Your Password</label>
             <input type="password" id="register_password" name="password"
-              required autocomplete="new-password">
+              required minlength="12" aria-describedby="password_hint" autocomplete="new-password">
+            <small id="password_hint">Use at least 12 characters and at most 72 UTF-8 bytes.</small>
           </fieldset>
           <button type="submit">Register Account</button>
           <p role="status"></p>

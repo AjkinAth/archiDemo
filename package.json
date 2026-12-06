@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "vite build",
     "prestart": "npm run build",
-    "start": "node server.js",
+    "start": "node --env-file-if-exists=.env.local server.js",
+    "test": "node --test",
     "preview": "vite preview"
   },
   "devDependencies": {
@@ -15,9 +16,13 @@
   },
   "dependencies": {
     "@netlify/blobs": "^11.1.12",
+    "@simplewebauthn/browser": "^14.0.0",
+    "@simplewebauthn/server": "^14.1.0",
     "bcryptjs": "^3.0.3",
     "express": "^5.3.0",
     "google-auth-library": "^11.3.4",
-    "lit-html": "^3.3.3"
+    "jose": "^6.3.0",
+    "lit-html": "^3.3.3",
+    "qrcode": "^1.5.4"
   }
 }

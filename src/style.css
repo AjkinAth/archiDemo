@@ -195,6 +195,15 @@ a {
   padding: clamp(24px, 6vw, 64px) 20px;
 }
 
+#webauthn {
+  margin-bottom: 12px;
+}
+
+#webauthn button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+
 .auth-page h1 {
   font-family: 'Playfair Display', Georgia, serif;
 }
@@ -228,6 +237,25 @@ a {
   background: var(--green);
   color: white;
   font-weight: 600;
+  cursor: pointer;
+}
+
+#formLogin .g_id_signin {
+  margin-block: 1.25rem;
+}
+
+.auth-page [data-oauth-buttons] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 12px;
+}
+
+.auth-page details {
+  margin-block: 16px;
+}
+
+.auth-page details summary {
   cursor: pointer;
 }
 

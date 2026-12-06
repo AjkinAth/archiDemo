@@ -12,6 +12,14 @@ dist
 dist-ssr
 auth-users.json
 auth-users.json.tmp
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+*.p8
+.env
+.env.*
+!.env.example
 *.local
 
 # Editor directories and files

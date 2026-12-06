@@ -1,49 +1,47 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { authenticate } from "./backend/auth.js";
+import { oauthCallback } from "./backend/oauth-callback.js";
+import { openLocalStore } from "./backend/local-store.js";
 
 const app = express();
 const databasePath = process.env.AUTH_DB_PATH
     ? resolve(process.env.AUTH_DB_PATH)
     : fileURLToPath(new URL("./auth-users.json", import.meta.url));
 const distPath = fileURLToPath(new URL("./dist/", import.meta.url));
-const invalidData = { ok: false, message: "Data is invalid" };
+const fileStore = openLocalStore(process.env.AUTH_SQLITE_PATH ?? databasePath + ".sqlite", databasePath);
 
-let users = [];
-try {
-    ({ users } = JSON.parse(readFileSync(databasePath, "utf8")));
-} catch (error) {
-    if (error.code !== "ENOENT") throw error;
-}
-
-const fileStore = {
-    read() { return { users, version: users }; },
-    save(nextUsers, version) {
-        if (users !== version) return false;
-        const temporaryPath = `${databasePath}.tmp`;
-        writeFileSync(temporaryPath, JSON.stringify({ users: nextUsers }), { mode: 0o600 });
-        renameSync(temporaryPath, databasePath);
-        users = nextUsers;
-        return true;
-    }
-};
-
+app.use("/auth", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+app.all("/auth/callback/:provider", express.urlencoded({ extended: false, limit: "8kb" }), (req, res) => {
+    const result = oauthCallback(req.params.provider, req.method, req.method === "POST" ? req.body : req.query);
+    res.set(Object.fromEntries(result.headers)).status(result.status).end();
+});
 app.use("/auth", express.json({ limit: "16kb" }));
 app.post("/auth/:action", async (req, res) => {
-    const response = await authenticate(req.params.action, req.body, fileStore);
+    if (!req.is("application/json")) return res.status(415).json({ ok: false, message: "Expected JSON." });
+    const localPort = req.socket.localPort;
+    const response = await authenticate(req.params.action, req.body, fileStore, {
+        origin: req.get("origin"), authorization: req.get("authorization"),
+        allowedOrigins: process.env.WEBAUTHN_ORIGIN ? [process.env.WEBAUTHN_ORIGIN] : [
+            `http://localhost:${localPort}`, `http://127.0.0.1:${localPort}`,
+            "http://localhost:5173", "http://127.0.0.1:5173"
+        ]
+    });
+    res.set(Object.fromEntries(response.headers));
     res.status(response.status).json(await response.json());
 });
 
 app.use("/auth", (error, req, res, next) => {
-    if (error.status === 400 || error.status === 413) {
-        return res.status(error.status).json(invalidData);
+    if ([400, 413, 415].includes(error.status)) {
+        const messages = {400: "Invalid request body.", 413: "Request is too large.", 415: "Unsupported content type."};
+        return res.status(error.status).json({ ok: false, message: messages[error.status] });
     }
 
-    console.error(error);
-    res.status(500).json({ ok: false, message: "Authentication is temporarily unavailable." });
+    console.error("Authentication service error", error.name);
+    res.status(503).json({ ok: false, message: "Authentication is temporarily unavailable. Please try again." });
 });
+app.all("/auth/:action", (_req, res) => res.set("Allow", "POST").status(405).json({ ok: false, message: "Use POST." }));
 
 app.use(express.static(distPath));
 app.get(["/", "/login", "/register", "/account", "/order", /^\/product-.+$/], (req, res) => {
