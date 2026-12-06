@@ -38,6 +38,36 @@ const Auth = {
     isLoggedIn: false,
     account: null,
 
+    renderGoogleButton() {
+        const button = document.querySelector("#formLogin .g_id_signin");
+        const identity = window.google?.accounts?.id;
+        if (!button || !identity || button.childElementCount) return;
+
+        const config = document.getElementById("g_id_onload").dataset;
+        identity.initialize({
+            client_id: config.client_id,
+            callback: window.loginFromGoogle,
+            ux_mode: config.ux_mode,
+            context: config.context,
+            auto_select: false,
+            itp_support: false
+        });
+        identity.renderButton(button, { ...button.dataset });
+    },
+
+    async loginFromGoogle(data) {
+        const form = document.getElementById("formLogin");
+        if (!form || !data?.credential) return;
+
+        try {
+            const response = await API.loginFromGoogle(data);
+            if (!form.isConnected || Auth.isLoggedIn) return;
+            await Auth.postLogin(response, { name: response.name, email: response.email });
+        } catch {
+            form.querySelector('[role="status"]').textContent = "Google sign-in is temporarily unavailable.";
+        }
+    },
+
     async autoLogin() {
         const form = document.getElementById("formLogin");
         if (!form || Auth.isLoggedIn) return;

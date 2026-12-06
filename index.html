@@ -43,6 +43,13 @@
         <h1 id="login_heading" tabindex="-1">Log in</h1>
         <form id="formLogin" method="post" onsubmit="Auth.login(event)">
           <fieldset>
+            <div id="g_id_onload"
+              data-client_id="223291512749-i2vrrhhn5cigghvujpv81j8m2jhgksit.apps.googleusercontent.com" data-context="signin" data-ux_mode="popup"
+              data-callback="loginFromGoogle" data-auto_select="false"
+              data-auto_prompt="false" data-itp_support="false"></div>
+            <div class="g_id_signin" data-type="standard" data-shape="rectangular"
+              data-theme="outline" data-text="signin_with" data-size="medium"
+              data-logo_alignment="left"></div>
             <label for="login_email">E-mail</label>
             <input id="login_email" name="email" type="email" placeholder="email"
               required autocomplete="username webauthn">
@@ -158,6 +165,12 @@
       </section>
     </template>
 
+    <script src="https://accounts.google.com/gsi/client" async defer></script>
+    <script>
+      function loginFromGoogle(data) {
+        Auth.loginFromGoogle(data);
+      }
+    </script>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

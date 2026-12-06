@@ -10,6 +10,8 @@ const API = {
         return response.json();
     },
     login: user => API.makePostRequest(API.endpoint + "login", user),
+    loginFromGoogle: data =>
+        API.makePostRequest(API.endpoint + "login-google", data),
     register: user => API.makePostRequest(API.endpoint + "register", user),
     fetchMenu: async () => {
         const result = await fetch(API.url);

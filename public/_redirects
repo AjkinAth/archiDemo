@@ -1,0 +1,5 @@
+/login /index.html 200
+/register /index.html 200
+/account /index.html 200
+/order /index.html 200
+/product-* /index.html 200

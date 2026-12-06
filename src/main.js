@@ -15,8 +15,13 @@ window.addEventListener("DOMContentLoaded", () => {
   app.router = router;
   window.Auth = Auth;
   document.addEventListener("routechanged", ({ detail }) => {
-    if (detail.to === "/login") void Auth.autoLogin();
+    if (detail.to === "/login") {
+      Auth.renderGoogleButton();
+      void Auth.autoLogin();
+    }
   });
+  document.querySelector('script[src="https://accounts.google.com/gsi/client"]')
+    .addEventListener("load", Auth.renderGoogleButton, { once: true });
   router.init();
   loadData();
 

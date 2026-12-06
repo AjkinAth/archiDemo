@@ -1,12 +1,10 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import bcrypt from "bcrypt";
 import express from "express";
+import { authenticate } from "./backend/auth.js";
 
 const app = express();
-const passwordCost = 10;
-const dummyHash = await bcrypt.hash("unused password", passwordCost);
 const databasePath = process.env.AUTH_DB_PATH
     ? resolve(process.env.AUTH_DB_PATH)
     : fileURLToPath(new URL("./auth-users.json", import.meta.url));
@@ -20,52 +18,22 @@ try {
     if (error.code !== "ENOENT") throw error;
 }
 
-function findUser(email) {
-    return users.find(user => user.email === email);
-}
-
-function readCredentials(body) {
-    const { email, password } = body ?? {};
-    if (typeof email !== "string" || typeof password !== "string") return null;
-
-    const normalizedEmail = email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+$/.test(normalizedEmail)) return null;
-    if (!password || Buffer.byteLength(password, "utf8") > 72) return null;
-
-    return { email: normalizedEmail, password };
-}
+const fileStore = {
+    read() { return { users, version: users }; },
+    save(nextUsers, version) {
+        if (users !== version) return false;
+        const temporaryPath = `${databasePath}.tmp`;
+        writeFileSync(temporaryPath, JSON.stringify({ users: nextUsers }), { mode: 0o600 });
+        renameSync(temporaryPath, databasePath);
+        users = nextUsers;
+        return true;
+    }
+};
 
 app.use("/auth", express.json({ limit: "16kb" }));
-
-app.post("/auth/login", async (req, res) => {
-    const credentials = readCredentials(req.body);
-    if (!credentials) return res.json(invalidData);
-
-    const user = findUser(credentials.email);
-    const matches = await bcrypt.compare(credentials.password, user?.password ?? dummyHash);
-    if (!user || !matches) return res.json(invalidData);
-
-    res.json({ ok: true, email: user.email, name: user.name });
-});
-
-app.post("/auth/register", async (req, res) => {
-    const credentials = readCredentials(req.body);
-    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
-    if (!credentials || !name) return res.json(invalidData);
-
-    const { email, password } = credentials;
-    const duplicate = { ok: false, message: "User already exists" };
-    if (findUser(email)) return res.json(duplicate);
-
-    const hash = await bcrypt.hash(password, passwordCost);
-    if (findUser(email)) return res.json(duplicate);
-
-    const nextUsers = [...users, { name, email, password: hash }];
-    const temporaryPath = `${databasePath}.tmp`;
-    writeFileSync(temporaryPath, JSON.stringify({ users: nextUsers }), { mode: 0o600 });
-    renameSync(temporaryPath, databasePath);
-    users = nextUsers;
-    res.json({ ok: true });
+app.post("/auth/:action", async (req, res) => {
+    const response = await authenticate(req.params.action, req.body, fileStore);
+    res.status(response.status).json(await response.json());
 });
 
 app.use("/auth", (error, req, res, next) => {

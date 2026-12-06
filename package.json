@@ -14,8 +14,10 @@
     "vite": "^8.3.0"
   },
   "dependencies": {
-    "bcrypt": "^6.0.0",
+    "@netlify/blobs": "^11.1.12",
+    "bcryptjs": "^3.0.3",
     "express": "^5.3.0",
+    "google-auth-library": "^11.3.4",
     "lit-html": "^3.3.3"
   }
 }
