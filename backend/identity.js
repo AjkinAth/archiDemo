@@ -1,12 +1,16 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { accountUpdate, readEmail, signedIn, updateUsers, validateNewPassword } from "./accounts.js";
+import { completeLegacyEmail, legacyConfirmationProof, legacyEmailEligible, sendLegacyEmail } from "./legacy-identity.js";
 
 const checkInbox = "Check your inbox and spam folder for a confirmation email. If you already have an account, sign in or request a password reset.";
-const requestSent = "If this address is eligible, check your inbox and spam folder. Email requests may be limited to one every 15 minutes.";
+const resetReceipt = "If this address has a password account, check your inbox and spam folder. Open the latest message and choose Reset password. Allow 15 minutes before requesting another.";
+const confirmReceipt = "If your registration is awaiting confirmation, check your inbox and spam folder. Open the latest message and enter your original registration password. If you already confirmed, you can sign in.";
 const invalidLink = "This link is invalid, expired, or already used. Request a new email.";
 const wrongPassword = "The email or password is incorrect.";
 const retryReset = "Request a new password reset email to finish setting your password.";
+const magicReceipt = "If this address is eligible, check your inbox and spam folder. Netlify may label the email as password recovery or confirmation. Open it and choose Sign in with this link. Your password stays the same.";
+const signInLifetime = 15 * 60_000;
 
 function reply(payload, status = 200) {
     return Response.json(payload, { status, headers: { "Cache-Control": "no-store" } });
@@ -16,11 +20,12 @@ class IdentityError extends Error {
     constructor(status, message) { super(message); this.status = status; }
 }
 
-async function provider(origin, path, { method = "POST", data, token } = {}) {
+async function provider(origin, path, { method = "POST", data, token, emailFlow } = {}) {
     const form = data instanceof URLSearchParams;
     const headers = { Accept: "application/json" };
     if (data) headers["Content-Type"] = form ? "application/x-www-form-urlencoded" : "application/json";
     if (token) headers.Authorization = "Bearer " + token;
+    if (emailFlow) headers.Referer = origin + "/login?email_flow=" + emailFlow;
     let response, body;
     try {
         response = await fetch(origin + "/.netlify/identity" + path, {
@@ -47,20 +52,20 @@ function validSubject(subject) {
     return typeof subject === "string" && subject.length > 0 && subject.length <= 255;
 }
 
-async function signup(origin, email, name) {
+async function signup(origin, email, name, emailFlow = "confirm") {
     // The chosen password can only become active after the mailbox owner opens the link.
     const randomPassword = randomBytes(32).toString("base64url");
-    const profile = await provider(origin, "/signup", { data: { email, password: randomPassword, data: { full_name: name } } });
+    const profile = await provider(origin, "/signup", { emailFlow, data: { email, password: randomPassword, data: { full_name: name } } });
     if (!validSubject(profile?.id) || readEmail(profile.email) !== email || profile.confirmed_at) {
         throw new IdentityError(503, "Email confirmation could not be started. Please try again later.");
     }
-    return profile.id;
+    return profile;
 }
 
 async function register(store, origin, { email, name, password }, existing) {
     const response = reply({ ok: true, confirmationRequired: true, message: checkInbox });
     if (existing && (!existing.identity || existing.emailVerified !== false)) return response;
-    const subject = await signup(origin, email, existing?.name ?? name);
+    const { id: subject } = await signup(origin, email, existing?.name ?? name);
     if (existing) {
         if (existing.identity.subject !== subject) throw new IdentityError(409, "Sign in with the existing method for this account.");
         return response;
@@ -145,24 +150,48 @@ async function login(store, origin, account, password) {
     });
 }
 
-async function finish(store, origin, body, confirmation, initial) {
+async function finish(store, origin, body, kind, initial) {
     const { token, password } = body;
+    const confirmation = kind === "confirm";
+    const tokenType = body.tokenType ?? (confirmation ? "signup" : "recovery");
+    if (!["signup", "recovery"].includes(tokenType)) throw new IdentityError(400, invalidLink);
     if (typeof token !== "string" || token.length > 2048 || !/^[\w.~-]+$/.test(token)) {
         throw new IdentityError(400, invalidLink);
     }
-    const message = validateNewPassword(password);
-    if (message) throw new IdentityError(400, message);
+    if (kind === "reset" || (confirmation && initial?.identity)) {
+        const message = validateNewPassword(password);
+        if (message) throw new IdentityError(400, message);
+    }
     if (confirmation) {
-        if (!initial?.identity || initial.emailVerified !== false) throw new IdentityError(400, invalidLink);
-        const invalid = await pendingProof(store, initial, password);
+        if (!initial || initial.emailVerified !== false) throw new IdentityError(400, invalidLink);
+        if (initial.identity && tokenType !== "signup") throw new IdentityError(400, invalidLink);
+        const invalid = initial.identity ? await pendingProof(store, initial, password)
+            : await legacyConfirmationProof(store, initial.email, password);
         if (invalid) return invalid;
     }
-    const session = await provider(origin, "/verify", { data: { type: confirmation ? "signup" : "recovery", token } });
+    const session = await provider(origin, "/verify", { data: { type: tokenType, token } });
     const profile = await userFromSession(origin, session);
     const email = readEmail(profile.email);
     const account = (await store.read()).users.find(user => user.email === email);
+    if (confirmation && initial.email !== email) throw new IdentityError(400, invalidLink);
+    if (account && !account.identity) return completeLegacyEmail(store, kind, profile, body, tokenType);
+    if (tokenType !== (confirmation ? "signup" : "recovery")) throw new IdentityError(400, invalidLink);
     if (!matches(account, profile) || (confirmation && (!matches(initial, profile) || account.emailVerified !== false))) {
         throw new IdentityError(400, invalidLink);
+    }
+    if (kind === "magic") {
+        return updateUsers(store, users => {
+            const user = users.find(item => item.email === email);
+            const intent = user?.identityMailRequest;
+            if (!matches(user, profile) || !user.emailVerified || user.identity.changingUntil > Date.now() ||
+                user.identityMailDispatch?.expiresAt > Date.now() || intent?.kind !== "magic" ||
+                intent.expiresAt <= Date.now() || intent.revision !== user.identity.revision) {
+                return { response: reply({ ok: false, message: "Request a new email sign-in link and open the latest message." }, 400) };
+            }
+            const updated = { ...user };
+            delete updated.identityMailRequest;
+            return signedIn(users, user, updated, { ok: true, name: user.name, email });
+        });
     }
 
     // Revoke outstanding grants before changing a credential at the external provider.
@@ -170,11 +199,15 @@ async function finish(store, origin, body, confirmation, initial) {
     const revision = randomUUID();
     const prepared = await updateUsers(store, users => {
         const user = users.find(item => item.email === email);
-        if (!matches(user, profile) || user.identity.revision !== account.identity.revision || user.identity.changingUntil > Date.now()) {
+        if (!matches(user, profile) || user.identity.revision !== account.identity.revision || user.identity.changingUntil > Date.now() ||
+            (!confirmation && (user.identityMailDispatch?.expiresAt > Date.now() ||
+                (user.identityMailRequest && user.identityMailRequest.kind !== "reset")))) {
             return { response: reply({ ok: false, message: retryReset }, 409) };
         }
         const updated = { ...user, identity: { ...user.identity, revision, changingUntil: Date.now() + 60_000 }, emailLinks: [], enrollmentGrants: [],
             webAuthnChallenges: {}, mfaTickets: [], pendingTotp: null };
+        delete updated.identityMailRequest;
+        delete updated.identityMailDispatch;
         return accountUpdate(users, user, updated, true);
     });
     if (prepared !== true) return prepared;
@@ -196,22 +229,70 @@ async function finish(store, origin, body, confirmation, initial) {
     });
 }
 
-// A null result keeps the original sign-in and recovery paths for pre-existing accounts.
+// Recovery and sign-in share Netlify's recovery email template. Publish the
+// requested action only after Netlify accepts the message; a throttled resend
+// must leave the previous link usable for its original purpose.
+async function requestRecovery(store, account, kind, deliver) {
+    const id = randomUUID();
+    const revision = account.identity.revision;
+    const ready = await updateUsers(store, users => {
+        const user = users.find(item => item.email === account.email);
+        if (user?.identity?.subject !== account.identity.subject || user.identity.revision !== revision ||
+            user.identity.changingUntil > Date.now() || user.identityMailDispatch?.expiresAt > Date.now()) {
+            return { response: reply({ ok: false, message: "Another request is in progress. Try again shortly." }, 429) };
+        }
+        return accountUpdate(users, user, { ...user, identityMailDispatch: { id, expiresAt: Date.now() + 30_000 } }, true);
+    });
+    if (ready !== true) return ready;
+    let deliveryError;
+    try {
+        await deliver(account.email);
+    } catch (error) {
+        deliveryError = error;
+    }
+    const saved = await updateUsers(store, users => {
+        const user = users.find(item => item.email === account.email);
+        if (user?.identityMailDispatch?.id !== id) return { response: false };
+        const updated = { ...user };
+        delete updated.identityMailDispatch;
+        if (!deliveryError) updated.identityMailRequest = { kind, revision, expiresAt: Date.now() + signInLifetime };
+        else if (deliveryError.status !== 429) updated.identityMailRequest = { kind: "retry" };
+        return accountUpdate(users, user, updated, true);
+    });
+    if (deliveryError) throw deliveryError;
+    if (saved !== true) throw new IdentityError(503, "Request a fresh email link and try again.");
+    return null;
+}
+
+// Outside the hosted Identity origin, Express keeps its configured mail delivery.
 export async function identityAction(action, body, store, context) {
     const origin = context.identityOrigin;
     if (!origin || !context.allowedOrigins?.includes(origin) || !origin.startsWith("https://")) return null;
     const email = readEmail(body.email);
     try {
-        if (action === "identity-reset") return await finish(store, origin, body, false);
+        if (action === "identity-reset" || action === "identity-magic") return await finish(store, origin, body, action.slice(9));
         if (!email) return action === "identity-confirm" ? reply({ ok: false, message: "Enter the email address used at registration." }, 400) : null;
         const user = (await store.read()).users.find(account => account.email === email);
         if (action === "register") return await register(store, origin, { ...body, email }, user);
-        if (action === "identity-confirm") return await finish(store, origin, body, true, user);
+        if (action === "identity-confirm") return await finish(store, origin, body, "confirm", user);
         if (action === "login") return user?.identity ? await login(store, origin, user, body.password) : null;
-        if (user && !user.identity) return null;
-        if (action === "email-request-confirm" && user?.emailVerified === false) await signup(origin, email, user.name);
-        if (action === "email-request-reset" && user?.identity) await provider(origin, "/recover", { data: { email } });
-        return reply({ ok: true, message: requestSent });
+        const kind = action.slice("email-request-".length);
+        const recover = email => provider(origin, "/recover", { data: { email }, emailFlow: kind });
+        let error;
+        if (user?.identity) {
+            if (kind === "confirm" && user.emailVerified === false) {
+                const { id: subject } = await signup(origin, email, user.name);
+                if (subject !== user.identity.subject) throw new IdentityError(409, "Unable to resend the confirmation for this account.");
+            } else if (kind === "reset" || (kind === "magic" && user.emailVerified === true)) {
+                error = await requestRecovery(store, user, kind, recover);
+            }
+        } else if (user && legacyEmailEligible(user, kind)) {
+            error = await sendLegacyEmail(store, user, kind, {
+                signup: (email, name) => signup(origin, email, name, kind), recover
+            });
+        }
+        const receipts = { magic: magicReceipt, reset: resetReceipt, confirm: confirmReceipt };
+        return error ?? reply({ ok: true, message: receipts[kind] });
     } catch (error) {
         if (error instanceof IdentityError) return reply({ ok: false, message: error.message }, error.status);
         throw error;

@@ -78,8 +78,8 @@ export async function authenticate(action, body, store, context = {}) {
     if (context.origin && !context.allowedOrigins?.includes(context.origin)) {
         return Response.json({ ok: false, message: "Unrecognized sign-in origin." }, { status: 403 });
     }
-    if (action === "identity-confirm" || action === "identity-reset" ||
-        action === "email-request-confirm" || action === "email-request-reset") {
+    if (["identity-confirm", "identity-reset", "identity-magic",
+        "email-request-confirm", "email-request-reset", "email-request-magic"].includes(action)) {
         const managed = await identityAction(action, body, store, context);
         if (managed) return managed;
     }

@@ -36,6 +36,10 @@ export function validateAccounts(users) {
             }
             unique("netlify", account.identity.subject);
         }
+        if (account.identityMailbox?.subject) {
+            if (account.identity || typeof account.identityMailbox.subject !== "string") throw new Error("Invalid mailbox identity");
+            unique("netlify", account.identityMailbox.subject);
+        }
         for (const field of ["googleSubject", "appleSubject", "githubSubject"]) {
             if (account.federated?.[field]) unique(field, account.federated[field]);
         }

@@ -83,6 +83,9 @@ function eligible(user, kind) {
 }
 
 export function canEmailSignIn(account, context = {}) {
+    if (context.identityOrigin && context.allowedOrigins?.includes(context.identityOrigin)) {
+        return account?.emailVerified === true && Boolean(account.identity?.subject || account.identityMailbox?.confirmed);
+    }
     return eligible(account, "magic") && Boolean(deliveryConfig(context));
 }
 
@@ -174,6 +177,10 @@ async function consume(kind, body, store) {
             account.mfaTickets = [];
             account.pendingTotp = null;
             account.emailLinks = [];
+            if (account.identityMailbox) {
+                const { subject, confirmed } = account.identityMailbox;
+                account.identityMailbox = { subject, confirmed };
+            }
         }
         const message = kind === "confirm" ? "Email confirmed. You can now sign in." : "Your password was changed. Sign in with your new password.";
         return accountUpdate(users, user, account, reply({ ok: true, message }));

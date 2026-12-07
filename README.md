@@ -7,7 +7,7 @@ Coffee Masters is the authentication demo behind **The Daily Grind**, a coffee s
 | Flow | How it works |
 | --- | --- |
 | Email and password | Register on the hosted site and follow the confirmation email from Netlify Identity. On the login page, enter your email first. **Continue** reveals the password field and any registered passkey option. Supported browsers can also retrieve a saved password. |
-| Account recovery | Under **Email sign-in and account recovery**, request another confirmation or reset a forgotten password. Netlify delivers these messages for new hosted password accounts. Magic links and email recovery for older app-managed accounts use the optional Resend integration. |
+| Email sign-in and account recovery | Netlify delivers sign-in links, password resets and registration confirmations. A sign-in link may arrive in a Netlify recovery or confirmation email. Choose **Sign in with this link** to keep your password and continue through any enrolled MFA. Older accounts keep their original sign-in methods when linking a mailbox. |
 | Social sign-in | Google uses Google Identity Services. Apple and GitHub appear when their credentials are configured. The server verifies each provider's identity before completing sign-in. |
 | Passkeys | Register a discoverable passkey from **Your account**. Compatible browsers offer it when you focus the email field. You can also enter your email and choose **Log in with your Authenticator**. |
 | Two-factor authentication | Enroll an authenticator app with a QR code or setup key. After signing in, enter a six-digit code or a single-use recovery code. The account page also lets you name and remove saved passkeys. |
