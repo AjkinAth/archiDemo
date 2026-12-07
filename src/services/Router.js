@@ -43,7 +43,7 @@ const routes = [
 ];
 
 const Router = {
-    init: () => {
+    init: (readLocation) => {
         document.addEventListener("click", event => {
             const link = event.composedPath().find(
                 element => element instanceof HTMLAnchorElement && element.matches("a.navlink")
@@ -53,12 +53,16 @@ const Router = {
             event.preventDefault();
             Router.go(link.getAttribute("href"));
         });
-        Router.go(location.pathname, false);
-        window.addEventListener("popstate", event => {
-            Router.go(event.state?.route ?? location.pathname, false);
-        });
+        window.addEventListener("popstate", readLocation);
+        window.addEventListener("hashchange", readLocation);
+        readLocation();
     },
     go: async (route, addToHistory = true) => {
+        const canonical = route.replace(/^\/(login|register|account)\/+$/, "/$1");
+        if (canonical !== route) {
+            route = canonical;
+            if (!addToHistory) history.replaceState({ ...history.state, route }, "", route + location.search + location.hash);
+        }
         if (route === "/account" && !Auth.isLoggedIn) {
             route = "/login";
             if (!addToHistory) history.replaceState({ route }, "", route);

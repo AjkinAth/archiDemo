@@ -17,12 +17,12 @@ window.addEventListener("DOMContentLoaded", () => {
   app.store = Store;
   app.router = router;
   window.Auth = Auth;
-  let identityLink = takeIdentityLink(location, history);
+  let identityLink = null;
   document.addEventListener("routechange", Auth.cancelCeremony);
   document.addEventListener("routechanged", ({ detail }) => {
+    const link = history.state?.emailLink ? identityLink : null;
+    identityLink = null;
     if (detail.to === "/login") {
-      const link = identityLink;
-      identityLink = null;
       if (EmailAuth.mountLogin(detail.page, Auth, link)) return;
       const form = detail.page.querySelector("#formLogin");
       Auth.init();
@@ -33,7 +33,15 @@ window.addEventListener("DOMContentLoaded", () => {
     }
     if (detail.to === "/account") void Mfa.mount();
   });
-  router.init();
+  router.init(event => {
+    const hashChange = event?.type === "hashchange";
+    const link = takeIdentityLink(location, history, !hashChange);
+    // A fragment change may also fire popstate. Once the token has been
+    // scrubbed, its follow-up hashchange must leave the pending form intact.
+    if (hashChange && !link) return;
+    identityLink = link;
+    void router.go(location.pathname, false);
+  });
   loadData();
 
   const orderLink = document.querySelector(".order-link");

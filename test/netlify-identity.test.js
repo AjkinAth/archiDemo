@@ -121,7 +121,7 @@ test("hosted email sign-in consumes a recovery proof once, preserves the passwor
     assert.equal(f.deliveries.at(-1), origin + "/login?email_flow=magic");
     f.account.totp = { secret: "fixture", recovery: [] };
     const writes = f.calls.filter(call => call === "PUT user").length;
-    const proof = { token: recoveryToken, tokenType: "recovery" };
+    const proof = { email: registration.email, token: recoveryToken, tokenType: "recovery" };
     const login = await f.post("identity-magic", proof);
     assert.ok(login.mfaRequired && !login.enrollmentToken);
     assert.equal((await f.post("identity-magic", proof)).ok, false);
@@ -148,11 +148,35 @@ test("reset links cannot sign in and a throttled reset request preserves the exi
     await f.post("identity-confirm", { ...registration, token: confirmToken });
     await f.post("email-request-reset", registration);
     assert.equal(f.deliveries.at(-1), origin + "/login?email_flow=reset");
-    assert.equal((await f.post("identity-magic", { token: recoveryToken })).ok, false);
+    const proof = { email: registration.email, token: recoveryToken };
+    const callsBefore = f.calls.filter(call => call === "POST verify").length;
+    assert.ok((await f.post("identity-magic", proof)).checkEmailAction);
+    assert.equal(f.calls.filter(call => call === "POST verify").length, callsBefore);
     await f.post("email-request-magic", registration);
     f.throttleRecovery();
     assert.equal((await f.post("email-request-reset", registration)).ok, false);
-    assert.ok((await f.post("identity-magic", { token: recoveryToken })).enrollmentToken);
+    assert.ok((await f.post("identity-magic", proof)).enrollmentToken);
+});
+
+test("correcting the action or address on a fresh email keeps the same one-use proof usable", async t => {
+    const f = fixture(t);
+    const { email, password } = registration;
+    await f.post("register", registration);
+    const signup = { email, password, token: confirmToken, tokenType: "signup" };
+    assert.ok((await f.post("identity-magic", signup)).checkEmailAction);
+    assert.ok((await f.post("identity-confirm", { ...signup, email: "mistyped@example.test" })).checkEmailAction);
+    assert.ok(!f.calls.includes("POST verify"));
+    assert.ok((await f.post("identity-confirm", signup)).ok);
+
+    await f.post("email-request-magic", { email });
+    const recovery = { email, token: recoveryToken, tokenType: "recovery" };
+    assert.ok((await f.post("identity-reset", { ...recovery, password })).checkEmailAction);
+    assert.ok((await f.post("identity-magic", recovery)).enrollmentToken);
+    assert.equal((await f.post("identity-magic", recovery)).ok, false);
+
+    await f.post("email-request-reset", { email });
+    assert.ok((await f.post("identity-magic", recovery)).checkEmailAction);
+    assert.ok((await f.post("identity-reset", { ...recovery, password })).ok);
 });
 
 test("hosted email actions for an unknown address do not create or email an account", async t => {
@@ -175,7 +199,7 @@ test("Identity recovery changes the managed password, revokes old grants and pre
     f.account.totp = { secret: "fixture", recovery: [] };
     assert.equal((await f.post("email-request-reset", { email })).ok, true);
     assert.ok(f.calls.includes("POST recover"));
-    const reset = await f.post("identity-reset", { token: recoveryToken, password: nextPassword });
+    const reset = await f.post("identity-reset", { email, token: recoveryToken, password: nextPassword });
     assert.equal(reset.ok, true, reset.message);
     assert.equal(reset.enrollmentToken, undefined);
     assert.equal((await f.post("mfa-list", { email }, { ...site, authorization: "Bearer " + first.enrollmentToken })).ok, false);
@@ -201,12 +225,12 @@ test("an older password account can sign in from its first Identity email and th
     const { email } = registration;
     assert.ok((await f.post("email-request-magic", { email })).ok);
     assert.equal(f.deliveries.at(-1), origin + "/login?email_flow=magic");
-    const login = await f.post("identity-magic", { token: confirmToken, tokenType: "signup" });
+    const login = await f.post("identity-magic", { email, token: confirmToken, tokenType: "signup" });
     assert.ok(login.enrollmentToken, login.message);
     assert.equal(f.account.password, hash);
     assert.ok((await f.post("email-request-reset", { email })).ok);
     const password = "resetting the old credential";
-    const reset = await f.post("identity-reset", { token: recoveryToken, tokenType: "recovery", password });
+    const reset = await f.post("identity-reset", { email, token: recoveryToken, tokenType: "recovery", password });
     assert.equal(reset.ok, true, reset.message);
     assert.equal((await f.post("login", registration)).ok, false);
     assert.ok((await f.post("login", { email, password })).enrollmentToken);

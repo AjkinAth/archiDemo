@@ -10,20 +10,32 @@ const linkActions = { signup: ["confirm", "magic", "reset"], recovery: ["reset",
 
 // Netlify's default templates link to the site root. Keep the token only in
 // memory while the user fills out the form, including when the link opens on /login.
-export function takeIdentityLink(location, history) {
+export function takeIdentityLink(location, history, restoreHistory = false) {
     const params = new URLSearchParams(location.hash.slice(1));
     const confirmations = params.getAll("confirmation_token");
     const recoveries = params.getAll("recovery_token");
-    if (!confirmations.length && !recoveries.length) return null;
-
     const hints = new URLSearchParams(location.search).getAll("email_flow");
-    history.replaceState({ route: "/login" }, "", "/login");
+    const hint = hints.length === 1 && Object.hasOwn(labels, hints[0]) ? hints[0] : null;
+    if (!confirmations.length && !recoveries.length) {
+        if (location.hash || !/^\/(?:login\/*)?$/.test(location.pathname)) return null;
+        if (hint) {
+            history.replaceState({ route: "/login", emailLink: hint }, "", "/login");
+            return { kind: hint, token: null };
+        }
+        const previous = history.state?.emailLink;
+        if (restoreHistory && location.pathname === "/login" && Object.hasOwn(labels, previous)) {
+            return { kind: previous, token: null };
+        }
+        return null;
+    }
+
     const tokens = [...confirmations, ...recoveries];
     const tokenType = confirmations.length ? "signup" : "recovery";
     const choices = linkActions[tokenType];
-    const hasHint = hints.length === 1 && choices.includes(hints[0]);
+    const kind = hint ?? choices[0];
+    history.replaceState({ route: "/login", emailLink: kind }, "", "/login");
     return {
-        tokenType, kind: hasHint ? hints[0] : choices[0], chooseAction: !hasHint,
+        tokenType, kind, chooseAction: !hint,
         token: tokens.length === 1 && /^[\w.~-]{1,2048}$/.test(tokens[0]) ? tokens[0] : null
     };
 }
@@ -91,35 +103,50 @@ function showLink(page, login, auth, link) {
     heading.textContent = labels[kind]?.heading ?? "Email link";
     const validToken = tokenType ? Boolean(token) : /^[\w-]{43}$/.test(token ?? "");
     if (!Object.hasOwn(labels, kind) || !validToken) {
-        status.textContent = "This link is incomplete. Go back to login to request a new email.";
+        status.textContent = "This link is incomplete. Reopen the link in your email. If it still doesn’t open, go back to login and request a new email.";
         return;
     }
 
     const fields = document.createElement("div");
     const button = document.createElement("button");
     button.type = "submit";
+    let actionPicker;
+    if (tokenType) {
+        addInput(form, "Email address that received this link", "email", "email", "username").maxLength = 254;
+    }
     function renderAction() {
         fields.replaceChildren();
         status.textContent = "";
+        button.hidden = !kind;
+        if (!kind) {
+            heading.textContent = "Open your email link";
+            return;
+        }
         heading.textContent = labels[kind].heading;
         button.textContent = labels[kind].submit;
         if (kind === "reset") {
             addInput(fields, "New password (at least 12 characters)", "password", "password", "new-password").minLength = 12;
             addInput(fields, "Confirm new password", "confirmation", "password", "new-password");
         } else if (kind === "confirm") {
-            if (tokenType) addInput(fields, "Email used at registration", "email", "email", "username").maxLength = 254;
             addInput(fields, "Password chosen at registration", "password", "password", "current-password");
         } else if (tokenType) {
             fields.textContent = "Continue with your email link. Your current password stays the same.";
         }
     }
-    if (link.chooseAction) {
+    if (tokenType) {
+        actionPicker = document.createElement("div");
         const label = document.createElement("label");
         const select = document.createElement("select");
         label.textContent = "Which email action did you request?";
         select.id = "email_link_action";
         label.htmlFor = select.id;
         select.name = "actionChoice";
+        const prompt = document.createElement("option");
+        prompt.value = "";
+        prompt.textContent = "Choose an action";
+        select.append(prompt);
+        select.required = true;
+        if (link.chooseAction) kind = "";
         for (const action of linkActions[tokenType]) {
             const option = document.createElement("option");
             option.value = action;
@@ -131,13 +158,15 @@ function showLink(page, login, auth, link) {
             kind = select.value;
             renderAction();
         });
-        form.append(label, select);
+        actionPicker.append(label, select);
+        actionPicker.hidden = !link.chooseAction;
+        form.append(actionPicker);
     }
     form.append(fields, button);
     renderAction();
     form.addEventListener("submit", async event => {
         event.preventDefault();
-        if (button.disabled) return;
+        if (!kind || button.disabled) return;
         const password = form.elements.password?.value;
         if (kind === "reset" && password !== form.elements.confirmation.value) {
             status.textContent = "The passwords must match.";
@@ -164,6 +193,10 @@ function showLink(page, login, auth, link) {
                 }
             } else {
                 status.textContent = result.message || "Unable to use this email link.";
+                if (result.checkEmailAction && actionPicker) {
+                    actionPicker.hidden = false;
+                    form.elements.email.focus();
+                }
                 if (result.ok) {
                     form.reset();
                     form.hidden = true;

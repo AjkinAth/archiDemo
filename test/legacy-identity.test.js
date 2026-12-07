@@ -144,3 +144,55 @@ test("a throttled Identity signup response cannot change an outstanding link's a
     assert.equal((await f.finish("magic", "signup")).ok, false);
     assert.equal((await f.finish("reset", "signup", { password: "my intentional new password" })).ok, true);
 });
+
+test("legacy confirmation handles whole-second timestamps for a freshly created provider account", async t => {
+    const now = 1_800_000_000_731;
+    t.mock.method(Date, "now", () => now);
+    const f = await fixture({ emailVerified: false });
+    const wholeSecond = new Date(now - 731).toISOString();
+    const fractional = new Date(now).toISOString();
+    const sender = { ...f.sender, async signup() {
+        return { id: subject, created_at: fractional, confirmation_sent_at: wholeSecond };
+    } };
+    assert.equal(await f.request("confirm", sender), null);
+    const body = { email, password };
+    assert.equal((await f.finish("confirm", "signup", body,
+        { ...profile, confirmation_sent_at: new Date(now - 1732).toISOString() })).ok, false);
+    assert.equal((await f.finish("confirm", "signup", body, { ...profile, confirmation_sent_at: fractional })).ok, true);
+
+    const old = await fixture();
+    const unrelated = { ...old.sender, async signup() {
+        return { id: subject, created_at: new Date(now - 86_400_000).toISOString(), confirmation_sent_at: wholeSecond };
+    } };
+    assert.equal((await old.request("magic", unrelated)).status, 429);
+    assert.equal(old.account().identityMailbox.pending, undefined);
+});
+
+test("overlapping timestamp ranges never assign an existing link to a different action", async t => {
+    const start = 1_800_000_000_000;
+    let now = start;
+    let sent = start;
+    t.mock.method(Date, "now", () => now);
+    const f = await fixture();
+    const sender = { ...f.sender, async signup() {
+        return { id: subject, confirmation_sent_at: new Date(sent).toISOString() };
+    } };
+    assert.equal(await f.request("magic", sender), null);
+    const original = { ...f.account().identityMailbox.pending };
+    now += 80_000;
+    sent = start + 799;
+    assert.equal((await f.request("reset", sender)).status, 429);
+    assert.deepEqual(f.account().identityMailbox.pending, original);
+    assert.equal(await f.request("magic", sender), null);
+    assert.deepEqual(f.account().identityMailbox.pending, original);
+    sent = now - 700;
+    assert.equal(await f.request("magic", sender), null);
+    assert.ok(f.account().identityMailbox.pending.expiresAt > original.expiresAt);
+    now += 80_000;
+    sent = now;
+    assert.equal(await f.request("reset", sender), null);
+    const body = { password: "my intentional new password" };
+    assert.equal((await f.finish("reset", "signup", body,
+        { ...profile, confirmation_sent_at: new Date(start).toISOString() })).ok, false);
+    assert.ok((await f.finish("reset", "signup", body)).ok);
+});

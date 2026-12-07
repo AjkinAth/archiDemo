@@ -6,6 +6,7 @@ const invalidLink = "This email link expired or was already used. Request a new 
 const conflict = "This email identity is already linked to another account. Use your existing sign-in method.";
 const waitForMail = "An email was requested recently. Check your inbox or try again in 15 minutes.";
 const minute = 60_000;
+const timestampTolerance = 1000;
 const lifetime = { magic: 15 * minute, reset: 30 * minute, confirm: 60 * minute };
 
 export function legacyEmailEligible(user, kind) {
@@ -41,13 +42,14 @@ export async function sendLegacyEmail(store, account, kind, { signup, recover })
     const { user, mailbox } = reserved;
     let subject = mailbox.subject;
     let tokenType = mailbox.confirmed ? "recovery" : "signup";
-    let deliveryError, sentAt;
+    let deliveryError, sentAt, createdAt;
     try {
         if (tokenType === "signup") {
             try {
                 const profile = await signup(user.email, user.name);
                 subject = profile.id;
                 sentAt = Date.parse(profile.confirmation_sent_at);
+                createdAt = Date.parse(profile.created_at);
             } catch (error) {
                 // A verified provider token can have been spent before the app finished
                 // (for example during an outage). Recover only a previously pinned subject.
@@ -82,11 +84,22 @@ export async function sendLegacyEmail(store, account, kind, { signup, recover })
                 delete box.pending;
                 return accountUpdate(users, latest, updated, failure("Unable to verify that the email was sent. Try again later.", 503).response);
             }
-            if (sentAt <= (box.lastSignupAt ?? 0) || sentAt < startedAt) {
-                const same = box.pending?.kind === kind && box.pending.tokenType === tokenType &&
-                    box.pending.expiresAt > Date.now() && box.lastSignupAt === sentAt;
-                box.lastSignupAt = Math.max(box.lastSignupAt ?? 0, sentAt);
-                return accountUpdate(users, latest, updated, same ? null : failure(waitForMail, 429).response);
+            const previous = box.lastSignupAt;
+            const sameAction = box.pending?.kind === kind && box.pending.tokenType === tokenType;
+            // The signup response and the stored profile may have different fractional-second
+            // precision. Only rotate when the two possible timestamp ranges are disjoint.
+            if (Number.isFinite(previous) && sentAt <= previous + 2 * timestampTolerance) {
+                const repeat = sameAction && box.pending.expiresAt > Date.now() &&
+                    Math.abs(previous - sentAt) <= timestampTolerance;
+                return accountUpdate(users, latest, updated, repeat ? null : failure(waitForMail, 429).response);
+            }
+            const createdDuringRequest = !mailbox.subject && createdAt >= startedAt &&
+                createdAt <= Date.now() + timestampTolerance && Math.abs(createdAt - sentAt) <= timestampTolerance;
+            const earliest = sameAction || createdDuringRequest ? startedAt - timestampTolerance : startedAt;
+            if (sentAt < earliest || sentAt > Date.now() + timestampTolerance) {
+                box.lastSignupAt = sentAt;
+                delete box.pending;
+                return accountUpdate(users, latest, updated, failure(waitForMail, 429).response);
             }
             box.lastSignupAt = sentAt;
         }
@@ -129,8 +142,13 @@ export async function completeLegacyEmail(store, kind, profile, body, tokenType)
             pending?.kind !== kind || pending.tokenType !== tokenType || pending.expiresAt <= Date.now()) return failure(invalidLink);
         const issuedAt = Date.parse(tokenType === "signup" ? profile.confirmation_sent_at : profile.recovery_sent_at);
         if (!Number.isFinite(issuedAt)) return failure(invalidLink);
-        if (tokenType === "signup" ? issuedAt !== mailbox.lastSignupAt :
-            issuedAt < pending.startedAt - 5000 || issuedAt > pending.acceptedAt + 5000) return failure(invalidLink);
+        if (tokenType === "signup") {
+            if (!Number.isFinite(mailbox.lastSignupAt) || Math.abs(issuedAt - mailbox.lastSignupAt) > timestampTolerance) {
+                return failure(invalidLink);
+            }
+        } else if (issuedAt < pending.startedAt - 5000 || issuedAt > pending.acceptedAt + 5000) {
+            return failure(invalidLink);
+        }
         const updated = { ...user, emailVerified: true, identityMailbox: { subject: profile.id, confirmed: true } };
         if (kind === "magic") {
             return signedIn(users, user, updated, { ok: true, email: user.email, name: user.name });
