@@ -91,8 +91,19 @@ const Auth = {
 
     renderGoogleButton() {
         const button = document.querySelector("#formLogin .g_id_signin");
+        if (!button || button.closest("[hidden]") || button.childElementCount) return;
         const identity = window.google?.accounts?.id;
-        if (!button || !identity || button.childElementCount) return;
+        if (!identity) {
+            if (document.getElementById("google-identity-client")) return;
+            const script = document.createElement("script");
+            script.id = "google-identity-client";
+            script.src = "https://accounts.google.com/gsi/client";
+            script.async = true;
+            script.onload = Auth.renderGoogleButton;
+            script.onerror = () => script.remove();
+            document.head.append(script);
+            return;
+        }
 
         const config = document.getElementById("g_id_onload").dataset;
         identity.initialize({

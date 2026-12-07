@@ -5,6 +5,7 @@ import { webAuthn } from "./webauthn.js";
 import { registerWithConfirmation, emailAuth } from "./email-auth.js";
 import { manageMfa } from "./mfa.js";
 import { oauth } from "./oauth.js";
+import { identityAction } from "./identity.js";
 
 const googleClientId = "223291512749-i2vrrhhn5cigghvujpv81j8m2jhgksit.apps.googleusercontent.com";
 const googleClient = new OAuth2Client(googleClientId);
@@ -77,6 +78,11 @@ export async function authenticate(action, body, store, context = {}) {
     if (context.origin && !context.allowedOrigins?.includes(context.origin)) {
         return Response.json({ ok: false, message: "Unrecognized sign-in origin." }, { status: 403 });
     }
+    if (action === "identity-confirm" || action === "identity-reset" ||
+        action === "email-request-confirm" || action === "email-request-reset") {
+        const managed = await identityAction(action, body, store, context);
+        if (managed) return managed;
+    }
     if (action.startsWith("email-")) return emailAuth(action, body, store, context);
     if (action.startsWith("oauth-")) return oauth(action, body, store, context);
     if (action.startsWith("mfa-")) return manageMfa(action, body, store, context);
@@ -103,12 +109,16 @@ export async function authenticate(action, body, store, context = {}) {
             !name || name.length > 100 || /\p{Cc}/u.test(name) ? "Enter a name of 1 to 100 characters." :
             validateNewPassword(body.password);
         if (message) return Response.json({ ok: false, message }, { status: 400 });
+        const managed = await identityAction("register", { email, name, password: body.password }, store, context);
+        if (managed) return managed;
         const password = await bcrypt.hash(body.password, passwordCost);
         return registerWithConfirmation({ name, email, password }, store, context);
     }
     const credentials = readCredentials(body);
     if (!credentials) return Response.json(invalidData, { status: 400 });
     const { email, password } = credentials;
+    const managed = await identityAction("login", credentials, store, context);
+    if (managed) return managed;
 
     return updateUsers(store, async users => {
         const user = users.find(account => account.email === email);

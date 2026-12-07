@@ -10,14 +10,17 @@ With `EMAIL_DELIVERY=preview` on localhost, the first email request prints a pri
 
 ## Account flows
 
-- New password registrations require a confirmation link and the password chosen at registration. Users can resend confirmation, reset a password, or request a magic link under **Email sign-in and account recovery** on the login page. Confirmation links last one hour, reset links 15 minutes, and sign-in links 10 minutes.
+- On the hosted registration page, enter your name, email and a new password. Open the confirmation email from Netlify, enter the same email and password, then sign in. Netlify Identity also handles password recovery for these accounts. The login page has controls for resending a confirmation and requesting a password reset.
+- The app's separate local or Resend email flow issues confirmation links for one hour, password reset links for 15 minutes, and magic sign-in links for 10 minutes. Hosted magic links and recovery emails for older app-managed passwords require a configured sender.
 - Existing password accounts keep their previous credentials. The new password rules apply at registration and reset. Resetting a password invalidates outstanding grants and email links and keeps enrolled second factors.
 - Passkey autofill starts on the email field in browsers with conditional mediation. After entering an email, a user with a registered passkey can also choose the explicit authenticator link. Passkeys belong to the origin's relying-party ID. A localhost passkey and a Netlify passkey are separate credentials.
 - Under **Your account**, users can enroll a passkey, rename or remove it, set up an authenticator app by QR code or manual key, and save or replace recovery codes. Enabling app verification adds a second step to password, passkey, email, and provider sign-ins. Managing factors requires a sign-in within the last ten minutes.
 
 ## Hosted configuration
 
-In the Netlify environment for Functions, set a persistent `MFA_ENCRYPTION_KEY`. To send email, set `RESEND_API_KEY` and `EMAIL_FROM` to a verified sender and leave `EMAIL_DELIVERY` unset. Redeploy after changing function environment variables. The default public origin is `https://archidemo-1.netlify.app`. For another hostname, set `WEBAUTHN_ORIGIN` to its exact HTTPS origin and update the provider callbacks.
+In the Netlify project dashboard, enable **Identity**, choose **Open** registration and require email confirmation. Netlify sends new-account confirmations and managed password recovery emails from its default sender. The app forwards requests to this site's Identity service. After Identity validates the user's credentials, the app checks the linked account and its MFA settings before issuing an account-management grant. [Netlify Identity email settings](https://docs.netlify.com/manage/security/secure-access-to-sites/identity/identity-generated-emails/)
+
+Set a persistent `MFA_ENCRYPTION_KEY` in the Functions environment. For optional magic links and legacy account emails, set `RESEND_API_KEY` and `EMAIL_FROM` to a verified sender and leave `EMAIL_DELIVERY` unset. Redeploy after changing function environment variables. The default public origin is `https://archidemo-1.netlify.app`. For another hostname, set `WEBAUTHN_ORIGIN` to its exact HTTPS origin and update the provider callbacks.
 
 | Provider | Server environment | Registered callback |
 | --- | --- | --- |

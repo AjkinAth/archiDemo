@@ -64,8 +64,17 @@ test("Netlify Blobs persists confirmed accounts, recent sign-in grants and the a
     const store = getStore({ name: "auth-accounts", consistency: "strong" });
     const fetchBlobs = globalThis.fetch;
     let confirmation;
+    const managedEmail = "managed@example.test";
+    let identitySignups = 0;
     t.mock.method(globalThis, "fetch", async (input, options) => {
         const url = new URL(input instanceof Request ? input.url : input);
+        if (url.href === origin + "/.netlify/identity/signup") {
+            const body = JSON.parse(options.body);
+            assert.equal(body.email, managedEmail);
+            identitySignups++;
+            return Response.json({ id: "c04856b8-8baa-4e4b-ad6e-d447f12cff94", email: managedEmail,
+                confirmation_sent_at: new Date().toISOString() });
+        }
         if (url.href === "https://api.resend.com/emails") {
             const message = JSON.parse(options.body);
             assert.deepEqual(message.to, [user.email]);
@@ -104,4 +113,19 @@ test("Netlify Blobs persists confirmed accounts, recent sign-in grants and the a
     const [persisted] = await store.get("users", { type: "json" });
     assert.equal(persisted.emailVerified, true);
     assert.equal(persisted.email, user.email);
+
+    // The production function selects Identity for a new registration even without Resend.
+    delete process.env.RESEND_API_KEY;
+    delete process.env.EMAIL_FROM;
+    const result = await handler(new Request(origin + "/auth/register", {
+        method: "POST", headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({ ...user, email: managedEmail })
+    }), { params: { action: "register" }, site: { url: origin } });
+    const pending = await result.json();
+    assert.equal(result.status, 200, pending.message);
+    assert.equal(pending.confirmationRequired, true);
+    assert.equal(identitySignups, 1);
+    const managed = (await store.get("users", { type: "json" })).find(record => record.email === managedEmail);
+    assert.equal(managed.emailVerified, false);
+    assert.equal(managed.password, false);
 });

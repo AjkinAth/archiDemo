@@ -30,6 +30,12 @@ export function validateAccounts(users) {
             typeof account.email !== "string" || account.email !== account.email.trim().toLowerCase() ||
             !/^[^\s@]+@[^\s@]+$/.test(account.email)) throw new Error("Invalid account record");
         unique("email", account.email);
+        if (account.identity) {
+            if (typeof account.identity.subject !== "string" || account.password !== false) {
+                throw new Error("Invalid managed identity");
+            }
+            unique("netlify", account.identity.subject);
+        }
         for (const field of ["googleSubject", "appleSubject", "githubSubject"]) {
             if (account.federated?.[field]) unique(field, account.federated[field]);
         }

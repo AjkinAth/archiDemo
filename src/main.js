@@ -3,7 +3,7 @@ import { loadData } from "./services/Order.js";
 import router from './services/Router.js';
 import { addToCart } from './services/Order.js';
 import Auth from './services/Auth.js';
-import EmailAuth from './services/EmailAuth.js';
+import EmailAuth, { takeIdentityLink } from './services/EmailAuth.js';
 import Mfa from './services/Mfa.js';
 import { mountOAuth, finishOAuth } from './services/OAuth.js';
 import './components/MenuPage.js';
@@ -17,10 +17,13 @@ window.addEventListener("DOMContentLoaded", () => {
   app.store = Store;
   app.router = router;
   window.Auth = Auth;
+  let identityLink = takeIdentityLink(location, history);
   document.addEventListener("routechange", Auth.cancelCeremony);
   document.addEventListener("routechanged", ({ detail }) => {
     if (detail.to === "/login") {
-      if (EmailAuth.mountLogin(detail.page, Auth)) return;
+      const link = identityLink;
+      identityLink = null;
+      if (EmailAuth.mountLogin(detail.page, Auth, link)) return;
       const form = detail.page.querySelector("#formLogin");
       Auth.init();
       mountOAuth(form);
@@ -30,8 +33,6 @@ window.addEventListener("DOMContentLoaded", () => {
     }
     if (detail.to === "/account") void Mfa.mount();
   });
-  document.querySelector('script[src="https://accounts.google.com/gsi/client"]')
-    .addEventListener("load", Auth.renderGoogleButton, { once: true });
   router.init();
   loadData();
 

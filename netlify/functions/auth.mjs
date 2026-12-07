@@ -30,6 +30,10 @@ export default async function handler(request, context) {
         try { body = JSON.parse(Buffer.concat(chunks).toString()); }
         catch { return errorResponse(400, "Invalid request body."); }
         const blobs = getStore({ name: "auth-accounts", consistency: "strong" });
+        const publicOrigin = process.env.WEBAUTHN_ORIGIN || "https://archidemo-1.netlify.app";
+        const siteUrl = context.site?.url || process.env.URL;
+        const productionHost = new URL(request.url).origin === publicOrigin;
+        const siteMatches = siteUrl ? new URL(siteUrl).origin === publicOrigin : publicOrigin === "https://archidemo-1.netlify.app";
         const response = await authenticate(context.params.action, body, {
             async read() {
                 const record = await blobs.getWithMetadata("users", { type: "json" });
@@ -52,7 +56,8 @@ export default async function handler(request, context) {
             }
         }, {
             origin: request.headers.get("origin"), authorization: request.headers.get("authorization"),
-            allowedOrigins: [process.env.WEBAUTHN_ORIGIN || "https://archidemo-1.netlify.app"]
+            allowedOrigins: [publicOrigin],
+            identityOrigin: productionHost && siteMatches ? publicOrigin : undefined
         });
         response.headers.set("Cache-Control", "no-store");
         return response;

@@ -6,6 +6,22 @@ const labels = {
     confirm: { request: "Resend confirmation email", heading: "Confirm your email", submit: "Confirm email" }
 };
 
+// Netlify's default templates link to the site root. Keep the token only in
+// memory while the user fills out the form, including when the link opens on /login.
+export function takeIdentityLink(location, history) {
+    const params = new URLSearchParams(location.hash.slice(1));
+    const confirmations = params.getAll("confirmation_token");
+    const recoveries = params.getAll("recovery_token");
+    if (!confirmations.length && !recoveries.length) return null;
+
+    history.replaceState({ route: "/login" }, "", "/login");
+    const tokens = [...confirmations, ...recoveries];
+    return {
+        kind: confirmations.length ? "confirm" : "reset",
+        token: tokens.length === 1 && /^[\w.~-]{1,2048}$/.test(tokens[0]) ? tokens[0] : null
+    };
+}
+
 function requestControls(form) {
     const status = form.querySelector('[role="status"]');
     const controls = document.createElement("details");
@@ -39,12 +55,12 @@ function requestControls(form) {
     status.before(controls);
 }
 
-function addPasswordInput(form, labelText, name, autocomplete) {
+function addInput(form, labelText, name, type, autocomplete) {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.id = "email_link_" + name;
     input.name = name;
-    input.type = "password";
+    input.type = type;
     input.required = true;
     input.autocomplete = autocomplete;
     label.htmlFor = input.id;
@@ -53,7 +69,7 @@ function addPasswordInput(form, labelText, name, autocomplete) {
     return input;
 }
 
-function showLink(page, login, auth, kind, token) {
+function showLink(page, login, auth, kind, token, identity = false) {
     const heading = page.querySelector("h1");
     const form = document.createElement("form");
     const status = document.createElement("p");
@@ -65,17 +81,23 @@ function showLink(page, login, auth, kind, token) {
     login.hidden = true;
     page.append(form, status, back);
     heading.textContent = labels[kind]?.heading ?? "Email link";
-    if (!Object.hasOwn(labels, kind) || !/^[\w-]{43}$/.test(token ?? "")) {
+    const validToken = identity ? Boolean(token) : /^[\w-]{43}$/.test(token ?? "");
+    if (!Object.hasOwn(labels, kind) || !validToken) {
         status.textContent = "This link is incomplete. Go back to login to request a new email.";
         return;
     }
 
     if (kind === "reset") {
-        const password = addPasswordInput(form, "New password (at least 12 characters)", "password", "new-password");
+        const password = addInput(form, "New password (at least 12 characters)", "password", "password", "new-password");
         password.minLength = 12;
-        addPasswordInput(form, "Confirm new password", "confirmation", "new-password");
+        addInput(form, "Confirm new password", "confirmation", "password", "new-password");
     }
-    if (kind === "confirm") addPasswordInput(form, "Password chosen at registration", "password", "current-password");
+    if (kind === "confirm") {
+        if (identity) {
+            addInput(form, "Email used at registration", "email", "email", "username").maxLength = 254;
+        }
+        addInput(form, "Password chosen at registration", "password", "password", "current-password");
+    }
     const button = document.createElement("button");
     button.type = "submit";
     button.textContent = labels[kind].submit;
@@ -92,7 +114,10 @@ function showLink(page, login, auth, kind, token) {
         button.disabled = true;
         status.textContent = "";
         try {
-            const result = await API.makePostRequest(API.endpoint + "email-use-" + kind, { token, password });
+            const action = identity ? "identity-" + kind : "email-use-" + kind;
+            const body = { token, password };
+            if (form.elements.email) body.email = form.elements.email.value.trim();
+            const result = await API.makePostRequest(API.endpoint + action, body);
             if (!form.isConnected) return;
             if (kind === "magic" && (result.ok || result.mfaRequired)) {
                 form.hidden = true;
@@ -114,8 +139,12 @@ function showLink(page, login, auth, kind, token) {
 }
 
 export default {
-    mountLogin(page, auth) {
+    mountLogin(page, auth, identityLink) {
         const login = page.querySelector("#formLogin");
+        if (identityLink) {
+            showLink(page, login, auth, identityLink.kind, identityLink.token, true);
+            return true;
+        }
         const params = new URLSearchParams(location.hash.slice(1));
         if (params.has("email-action")) {
             history.replaceState(history.state, "", location.pathname + location.search);

@@ -147,7 +147,9 @@ function changeDevice(action, users, user, body, grant, context) {
         updated = devices.map(item => item === device ? { ...item, name } : item);
     } else {
         updated = devices.filter(item => item !== device);
-        const alternative = (user.password && user.emailVerified !== false) || user.federated?.googleSubject || canOAuthSignIn(user, context) ||
+        const alternative = (user.password && user.emailVerified !== false) ||
+            (user.identity && user.emailVerified === true && context.identityOrigin) ||
+            user.federated?.googleSubject || canOAuthSignIn(user, context) ||
             (user.emailVerified === true && canEmailSignIn(user, context)) ||
             updated.some(item => !item.rpID || item.rpID === device.rpID);
         if (!alternative) return failure("Add another sign-in method before removing this passkey.", 409);

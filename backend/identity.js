@@ -1,0 +1,219 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import bcrypt from "bcryptjs";
+import { accountUpdate, readEmail, signedIn, updateUsers, validateNewPassword } from "./accounts.js";
+
+const checkInbox = "Check your inbox and spam folder for a confirmation email. If you already have an account, sign in or request a password reset.";
+const requestSent = "If this address is eligible, check your inbox and spam folder. Email requests may be limited to one every 15 minutes.";
+const invalidLink = "This link is invalid, expired, or already used. Request a new email.";
+const wrongPassword = "The email or password is incorrect.";
+const retryReset = "Request a new password reset email to finish setting your password.";
+
+function reply(payload, status = 200) {
+    return Response.json(payload, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+class IdentityError extends Error {
+    constructor(status, message) { super(message); this.status = status; }
+}
+
+async function provider(origin, path, { method = "POST", data, token } = {}) {
+    const form = data instanceof URLSearchParams;
+    const headers = { Accept: "application/json" };
+    if (data) headers["Content-Type"] = form ? "application/x-www-form-urlencoded" : "application/json";
+    if (token) headers.Authorization = "Bearer " + token;
+    let response, body;
+    try {
+        response = await fetch(origin + "/.netlify/identity" + path, {
+            method, headers, body: form ? data : JSON.stringify(data),
+            redirect: "error", signal: AbortSignal.timeout(8000)
+        });
+        if (response.ok && path !== "/recover") body = await response.json();
+    } catch {
+        throw new IdentityError(503, "The email sign-in service is temporarily unavailable.");
+    }
+    if (response.status === 429) throw new IdentityError(429, "Too many requests. Please wait before trying again.");
+    if (!response.ok) {
+        if (path === "/verify" && [400, 401, 403, 404, 422].includes(response.status)) throw new IdentityError(400, invalidLink);
+        if (path === "/token" && [400, 401, 403, 422].includes(response.status)) throw new IdentityError(401, wrongPassword);
+        if (path === "/signup" && [400, 422].includes(response.status)) {
+            throw new IdentityError(409, "Unable to register this address. Try signing in or requesting a password reset.");
+        }
+        throw new IdentityError(503, "The email sign-in service is temporarily unavailable.");
+    }
+    return body;
+}
+
+function validSubject(subject) {
+    return typeof subject === "string" && subject.length > 0 && subject.length <= 255;
+}
+
+async function signup(origin, email, name) {
+    // The chosen password can only become active after the mailbox owner opens the link.
+    const randomPassword = randomBytes(32).toString("base64url");
+    const profile = await provider(origin, "/signup", { data: { email, password: randomPassword, data: { full_name: name } } });
+    if (!validSubject(profile?.id) || readEmail(profile.email) !== email || profile.confirmed_at) {
+        throw new IdentityError(503, "Email confirmation could not be started. Please try again later.");
+    }
+    return profile.id;
+}
+
+async function register(store, origin, { email, name, password }, existing) {
+    const response = reply({ ok: true, confirmationRequired: true, message: checkInbox });
+    if (existing && (!existing.identity || existing.emailVerified !== false)) return response;
+    const subject = await signup(origin, email, existing?.name ?? name);
+    if (existing) {
+        if (existing.identity.subject !== subject) throw new IdentityError(409, "Sign in with the existing method for this account.");
+        return response;
+    }
+    const pendingPassword = await bcrypt.hash(password, 10);
+    return updateUsers(store, users => {
+        if (users.some(user => user.email === email || user.identity?.subject === subject)) return { response };
+        return accountUpdate(users, null, { email, name, password: false, emailVerified: false,
+            identity: { subject, pendingPassword } }, response);
+    });
+}
+
+async function userFromSession(origin, session) {
+    const token = session?.access_token;
+    if (typeof token !== "string" || !token) throw new IdentityError(503, "The sign-in service returned an incomplete response.");
+    const user = await provider(origin, "/user", { method: "GET", token });
+    if (!validSubject(user?.id) || !readEmail(user.email) || !Number.isFinite(Date.parse(user.confirmed_at))) {
+        throw new IdentityError(403, "Confirm your email before signing in.");
+    }
+    return user;
+}
+
+function matches(user, profile) {
+    return user?.identity?.subject === profile.id && user.email === readEmail(profile.email);
+}
+
+function rateLimited() {
+    return reply({ ok: false, message: "Too many attempts. Please try again in 10 minutes." }, 429);
+}
+
+function recentAttempts(user) {
+    return user?.passwordAttempts?.until > Date.now() ? user.passwordAttempts : null;
+}
+
+function recordFailure(store, account) {
+    return updateUsers(store, users => {
+        const user = users.find(user => user.identity?.subject === account.identity.subject);
+        const response = reply({ ok: false, message: wrongPassword }, 401);
+        if (!user || user.identity.revision !== account.identity.revision) return { response };
+        const recent = recentAttempts(user);
+        if (recent?.count >= 10) return { response: rateLimited() };
+        const passwordAttempts = { count: (recent?.count ?? 0) + 1, until: recent?.until ?? Date.now() + 600_000 };
+        return accountUpdate(users, user, { ...user, passwordAttempts }, response);
+    });
+}
+
+async function pendingProof(store, user, password) {
+    if (recentAttempts(user)?.count >= 10) return rateLimited();
+    if (!user?.identity?.pendingPassword || !await bcrypt.compare(password, user.identity.pendingPassword)) {
+        return user?.identity ? recordFailure(store, user) : reply({ ok: false, message: wrongPassword }, 401);
+    }
+    return null;
+}
+
+async function login(store, origin, account, password) {
+    if (account.identity.changingUntil > Date.now()) {
+        return reply({ ok: false, message: "Your password is being updated. Please try again shortly." }, 409);
+    }
+    if (recentAttempts(account)?.count >= 10) return rateLimited();
+    if (account.emailVerified !== true) {
+        const error = await pendingProof(store, account, password);
+        return error ?? reply({ ok: false, message: "Confirm your email before signing in. If the link was already used, request a password reset." }, 403);
+    }
+    let session;
+    try {
+        session = await provider(origin, "/token", { data: new URLSearchParams({
+            grant_type: "password", username: account.email, password
+        }) });
+    } catch (error) {
+        if (error.status === 401) return recordFailure(store, account);
+        throw error;
+    }
+    const profile = await userFromSession(origin, session);
+    return updateUsers(store, users => {
+        const user = users.find(item => item.email === account.email);
+        if (!matches(user, profile) || !user.emailVerified || user.identity.revision !== account.identity.revision) {
+            return { response: reply({ ok: false, message: "Your sign-in details changed. Please sign in again." }, 401) };
+        }
+        const updated = { ...user };
+        delete updated.passwordAttempts;
+        return signedIn(users, user, updated, { ok: true, email: user.email, name: user.name });
+    });
+}
+
+async function finish(store, origin, body, confirmation, initial) {
+    const { token, password } = body;
+    if (typeof token !== "string" || token.length > 2048 || !/^[\w.~-]+$/.test(token)) {
+        throw new IdentityError(400, invalidLink);
+    }
+    const message = validateNewPassword(password);
+    if (message) throw new IdentityError(400, message);
+    if (confirmation) {
+        if (!initial?.identity || initial.emailVerified !== false) throw new IdentityError(400, invalidLink);
+        const invalid = await pendingProof(store, initial, password);
+        if (invalid) return invalid;
+    }
+    const session = await provider(origin, "/verify", { data: { type: confirmation ? "signup" : "recovery", token } });
+    const profile = await userFromSession(origin, session);
+    const email = readEmail(profile.email);
+    const account = (await store.read()).users.find(user => user.email === email);
+    if (!matches(account, profile) || (confirmation && (!matches(initial, profile) || account.emailVerified !== false))) {
+        throw new IdentityError(400, invalidLink);
+    }
+
+    // Revoke outstanding grants before changing a credential at the external provider.
+    // A partial failure can be retried with a fresh recovery email.
+    const revision = randomUUID();
+    const prepared = await updateUsers(store, users => {
+        const user = users.find(item => item.email === email);
+        if (!matches(user, profile) || user.identity.revision !== account.identity.revision || user.identity.changingUntil > Date.now()) {
+            return { response: reply({ ok: false, message: retryReset }, 409) };
+        }
+        const updated = { ...user, identity: { ...user.identity, revision, changingUntil: Date.now() + 60_000 }, emailLinks: [], enrollmentGrants: [],
+            webAuthnChallenges: {}, mfaTickets: [], pendingTotp: null };
+        return accountUpdate(users, user, updated, true);
+    });
+    if (prepared !== true) return prepared;
+    try {
+        await provider(origin, "/user", { method: "PUT", data: { password }, token: session.access_token });
+    } catch {
+        throw new IdentityError(503, retryReset);
+    }
+    return updateUsers(store, users => {
+        const user = users.find(item => item.email === email);
+        if (!matches(user, profile) || user.identity.revision !== revision) {
+            return { response: reply({ ok: false, message: retryReset }, 409) };
+        }
+        const updated = { ...user, identity: { subject: profile.id, revision: randomUUID() }, emailVerified: true,
+            enrollmentGrants: [], webAuthnChallenges: {}, mfaTickets: [], pendingTotp: null, emailLinks: [] };
+        delete updated.passwordAttempts;
+        return accountUpdate(users, user, updated, reply({ ok: true, message: confirmation ?
+            "Email confirmed. You can now sign in." : "Your password was changed. Sign in with your new password." }));
+    });
+}
+
+// A null result keeps the original sign-in and recovery paths for pre-existing accounts.
+export async function identityAction(action, body, store, context) {
+    const origin = context.identityOrigin;
+    if (!origin || !context.allowedOrigins?.includes(origin) || !origin.startsWith("https://")) return null;
+    const email = readEmail(body.email);
+    try {
+        if (action === "identity-reset") return await finish(store, origin, body, false);
+        if (!email) return action === "identity-confirm" ? reply({ ok: false, message: "Enter the email address used at registration." }, 400) : null;
+        const user = (await store.read()).users.find(account => account.email === email);
+        if (action === "register") return await register(store, origin, { ...body, email }, user);
+        if (action === "identity-confirm") return await finish(store, origin, body, true, user);
+        if (action === "login") return user?.identity ? await login(store, origin, user, body.password) : null;
+        if (user && !user.identity) return null;
+        if (action === "email-request-confirm" && user?.emailVerified === false) await signup(origin, email, user.name);
+        if (action === "email-request-reset" && user?.identity) await provider(origin, "/recover", { data: { email } });
+        return reply({ ok: true, message: requestSent });
+    } catch (error) {
+        if (error instanceof IdentityError) return reply({ ok: false, message: error.message }, error.status);
+        throw error;
+    }
+}
