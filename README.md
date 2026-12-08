@@ -66,4 +66,6 @@ To try the offline storefront, use `npm start`, which builds and serves the prod
 
 Run `npm test` for account validation, concurrent writes, email recovery, OAuth callbacks, MFA and the Netlify function backed by a local Blobs emulator. Email regression tests cover correcting an action and retrying the same link, rejecting reuse after success, and resuming an interrupted registration confirmation. The provider tests use simulated responses and the email tests use local or simulated delivery. [Email-link tests](test/netlify-identity.test.js) · [Interrupted confirmation tests](test/pending-identity.test.js)
 
-Netlify builds with `npm run build`, publishes `dist/`, and loads functions from `netlify/functions/`. Enable public registration and required email confirmation in Netlify Identity. The deployment guide covers the MFA encryption key, passkey origins, optional email sender and social sign-in credentials. [Authentication configuration and migration guide](AUTHENTICATION.md)
+Netlify builds with `npm run build`, publishes `dist/`, and loads functions from `netlify/functions/`. The `public/_headers` rule serves the install manifest as `application/manifest+json`, which the service worker checks before caching the offline storefront.
+
+Enable public registration and required email confirmation in Netlify Identity. The deployment guide covers the MFA encryption key, passkey origins, optional email sender and social sign-in credentials. [Authentication configuration and migration guide](AUTHENTICATION.md)
