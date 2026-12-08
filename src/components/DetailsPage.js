@@ -1,6 +1,6 @@
 import { addToCart, getProductById } from '../services/Order.js';
 import styles from './details.css?inline';
-import getProductImage from '../data/productImages.js';
+import { getProductImageUrl } from '../data/productImages.js';
 import { html, render } from 'lit-html';
 
 export default class DetailsPage extends HTMLElement {
@@ -30,12 +30,12 @@ export default class DetailsPage extends HTMLElement {
                 return;
             }
             this.root.querySelector("h2").textContent = this.product.name;
-            this.root.querySelector("img").src = this.product.image || getProductImage(this.product.id) || "";
+            this.root.querySelector("img").src = getProductImageUrl(this.product) || "";
             this.root.querySelector("img").alt = this.product.name;
             this.root.querySelector(".description").textContent = this.product.description;
             this.root.querySelector(".price").textContent = `$${this.product.price.toFixed(2)}`;
-            this.root.querySelector("button").addEventListener("click", ()=> {
-                addToCart(this.product.id);
+            this.root.querySelector("button").addEventListener("click", async () => {
+                await addToCart(this.product.id);
                 app.router.go('/order');
             })
         } else {

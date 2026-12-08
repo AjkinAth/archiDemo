@@ -1,5 +1,5 @@
 const API = {
-    url: new URL("../data/menu.json", import.meta.url).href,
+    url: new URL("../data/menu.json?no-inline", import.meta.url).href,
     endpoint: "/auth/",
     async makePostRequest(url, user, bearerToken) {
         const headers = { "Content-Type": "application/json" };
@@ -38,7 +38,7 @@ const API = {
                 { user: window.Auth.account, data }, window.Auth.enrollmentToken)
     },
     fetchMenu: async () => {
-        const result = await fetch(API.url);
+        const result = await fetch(API.url, { cache: "no-store", signal: AbortSignal.timeout(8000) });
         if (!result.ok) {
             throw new Error(`Unable to load the menu (${result.status}).`);
         }

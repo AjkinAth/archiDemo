@@ -189,6 +189,56 @@ a {
   letter-spacing: 1.3px;
 }
 
+.connection-notice {
+  margin: 0;
+  padding: 10px clamp(20px, 7vw, 112px);
+  color: #503a25;
+  background: #f3e5cd;
+  font-size: 14px;
+}
+
+.app-tools {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  font-size: 14px;
+}
+
+.app-tools output::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 7px;
+  background: currentColor;
+}
+
+.app-tools output[data-state="limited"] { color: #85512d; }
+
+.app-tools summary, .app-tools button {
+  min-height: 36px;
+  padding-block: 8px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.app-tools button {
+  padding-inline: 14px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--green);
+}
+
+.app-tools p {
+  max-width: 32ch;
+  margin: 6px 0 0;
+  font: inherit;
+  line-height: 1.45;
+}
+
 .auth-page {
   max-width: 30rem;
   margin-inline: auto;

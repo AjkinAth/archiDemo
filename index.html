@@ -9,6 +9,9 @@
       content="Coffee, tea, and fresh-baked favorites from The Daily Grind."
     />
     <title>The Daily Grind | Coffee & Bakery</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/daily-grind-192.png" />
+    <link rel="apple-touch-icon" href="/icons/daily-grind-180.png" />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -27,6 +30,7 @@
       </nav>
     </header>
 
+    <p id="connection-notice" class="connection-notice" role="status" hidden></p>
     <main id="app" tabindex="-1"></main>
 
     <template id="account-page-template">
@@ -97,8 +101,27 @@
     </template>
 
     <footer class="site-footer">
-      <p>Good coffee. Good company. Every day.</p>
-      <span>THE DAILY GRIND · EST. 2018</span>
+      <div>
+        <p>Good coffee. Good company. Every day.</p>
+        <span>THE DAILY GRIND · EST. 2018</span>
+      </div>
+      <div class="app-tools">
+        <output id="connection-status" aria-label="Connection status"></output>
+        <details id="device-storage">
+          <summary id="storage-label">Device storage</summary>
+          <div class="storage-info">
+            <p id="menu-storage">Checking menu storage…</p>
+            <p id="cart-storage">Checking cart storage…</p>
+            <p id="images-storage">Checking image storage…</p>
+            <p id="storage-estimate"></p>
+            <p id="storage-retention"></p>
+          </div>
+        </details>
+        <div id="install-controls" hidden>
+          <button type="button" id="install-app" aria-controls="install-help">Install app</button>
+          <p id="install-help" hidden></p>
+        </div>
+      </div>
     </footer>
 
     <template id="menu-page-template">
@@ -134,25 +157,6 @@
           <ul id="menu" class="menu-list" aria-live="polite"></ul>
         </section>
       </div>
-    </template>
-
-    <template id="product-item-template">
-      <article class="product-card">
-        <a class="product-link" href="#">
-          <div class="product-image-wrap">
-            <img alt="" loading="lazy" />
-            <span class="product-arrow" aria-hidden="true">↗</span>
-          </div>
-          <div class="product-copy">
-            <h4></h4>
-            <p class="description"></p>
-            <p class="price"></p>
-          </div>
-        </a>
-        <button class="add-to-cart" type="button" aria-label="Add to order">
-          Add to order <span aria-hidden="true">+</span>
-        </button>
-      </article>
     </template>
 
     <template id="details-page-template">

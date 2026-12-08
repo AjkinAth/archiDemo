@@ -1,6 +1,22 @@
 # Coffee Masters
 
-Coffee Masters is the authentication demo behind **The Daily Grind**, a coffee storefront built with Vite and vanilla JavaScript. You can try it from the [login page](https://archidemo-1.netlify.app/login).
+Coffee Masters powers **The Daily Grind**, an installable coffee storefront built with Vite and vanilla JavaScript. Open the menu once online to save it on your device. You can then browse products and edit your cart offline. Sign-in requires a connection. [Open the storefront](https://archidemo-1.netlify.app/) · [Open the login page](https://archidemo-1.netlify.app/login)
+
+## What’s new in the PWA
+
+- **Offline menu and product pages.** The app tries the network first. When the connection fails, it can reopen the saved menu, product details and order page. Reconnecting refreshes the menu and its images.
+- **Saved carts and JSON files.** Your cart survives reloads on the same device. In browsers with file-picker support, open **Your order** and choose **Export cart** or **Import cart**. The JSON file preserves product details, prices and quantities. Import also accepts older ID-and-quantity files and looks up their products in the current menu. An empty or invalid file leaves the current order intact.
+- **Connection and storage status.** An offline notice explains when the app is using a saved menu. Open **Device storage** in the footer to check menu, cart and image availability, estimated space used, and whether the browser can reclaim it. If cart storage is unavailable, you can still edit the order for the current visit.
+- **Installation.** Choose **Install app** in the footer. The app opens the browser’s native prompt when available and shows browser-specific instructions otherwise. Installed copies launch directly into the menu in a standalone window.
+
+### How the storefront stores and displays data
+
+| Component | Implementation |
+| --- | --- |
+| Menu | IndexedDB database `cm-menu` v2 has separate `categories` and `products` stores. Each category holds ordered product IDs. One read/write transaction replaces both stores, so a failed refresh preserves the previous menu. The upgrade also splits existing v1 records without losing display order. |
+| Cart | IndexedDB database `cm-storage` keeps the cart under the `cart` key in the `order` store. Each edit reads and writes in one transaction. Existing localStorage carts migrate after the IndexedDB write succeeds. |
+| Public assets | The service worker saves the storefront HTML, built JavaScript, CSS, manifest and icons in a versioned cache. Product images use `cm-images`. A successful image response refreshes its cached copy. A missing file or an HTML error page leaves the last valid image available offline. Authentication requests stay outside the service worker cache. |
+| Rendering | Lit updates keyed menu cards and cart rows in place, preserving keyboard focus when items move. The MFA forms also use templates. |
 
 ## What changed in login
 
@@ -35,6 +51,8 @@ node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
 ```
 
 For a fresh checkout, put the generated value in the empty `MFA_ENCRYPTION_KEY` field in `.env.local`. Keep that key across restarts so enrolled authenticator apps continue to work. Run `npm start` and open [localhost:3000/login](http://localhost:3000/login). The default local email preview writes each message to a temporary directory and prints the directory path in the server console.
+
+To try the offline storefront, use `npm start`, which builds and serves the production service worker. Open the menu online and wait for **Device storage** to show the images are saved. Switch the browser offline in DevTools, then reload the menu or order page. Switch back online to see the connection status recover. [Local storefront](http://localhost:3000/)
 
 ## Architectural choices
 

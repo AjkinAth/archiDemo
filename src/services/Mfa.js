@@ -1,4 +1,5 @@
 import API from "./API.js";
+import { html, render } from "lit-html";
 import "./mfa.css";
 
 function message(error) {
@@ -23,7 +24,7 @@ async function completeLogin(response) {
     dialog.id = "mfa-challenge";
     dialog.className = "auth-page mfa-dialog";
     dialog.setAttribute("aria-labelledby", "mfa-title");
-    dialog.innerHTML = `
+    render(html`
         <form>
             <h2 id="mfa-title">Verify your sign-in</h2>
             <p>Enter the six-digit code from your authenticator app or one of your saved recovery codes.</p>
@@ -33,7 +34,7 @@ async function completeLogin(response) {
             <p role="status"></p>
             <button type="submit">Verify</button>
             <button type="button">Cancel</button>
-        </form>`;
+        </form>`, dialog);
     document.body.append(dialog);
     const form = dialog.querySelector("form");
     const submit = form.querySelector('[type="submit"]');
@@ -98,18 +99,17 @@ async function showSetup(panel, run) {
     const { secret, uri } = await manage("totp-start");
     if (!panel.isConnected) return;
     const box = document.createElement("section");
-    box.innerHTML = `
+    render(html`
         <h2>Set up an authenticator app</h2>
         <p>Scan the QR code in your app or enter the setup key manually.</p>
         <canvas aria-label="Authenticator setup QR code" role="img"></canvas>
-        <p>Setup key <code></code></p>
+        <p>Setup key <code>${secret}</code></p>
         <form>
             <label for="mfa-enroll-code">Six-digit code from your app</label>
             <input id="mfa-enroll-code" name="code" autocomplete="one-time-code" inputmode="numeric"
                 pattern="[0-9]{6}" maxlength="6" required>
             <button type="submit">Enable authenticator app</button>
-        </form>`;
-    box.querySelector("code").textContent = secret;
+        </form>`, box);
     box.append(button("Cancel setup", () => mount()));
     panel.querySelector(".mfa-content").replaceChildren(box);
     const form = box.querySelector("form");

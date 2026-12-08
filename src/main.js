@@ -1,7 +1,9 @@
+import Menu from './services/Menu.js';
+import { initAppStatus } from './services/AppStatus.js';
+import * as idb from 'idb';
 import Store from './services/Store.js';
-import { loadData } from "./services/Order.js";
+import { addToCart, load } from "./services/Order.js";
 import router from './services/Router.js';
-import { addToCart } from './services/Order.js';
 import Auth from './services/Auth.js';
 import EmailAuth, { takeIdentityLink } from './services/EmailAuth.js';
 import Mfa from './services/Mfa.js';
@@ -12,9 +14,18 @@ import './components/DetailsPage.js';
 import './components/OrderPage.js';
 import './components/CartItem.js';
 
+window.idb = idb;
+initAppStatus();
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(error => {
+    console.warn("Could not register the service worker.", error);
+  });
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   window.app = {};
   app.store = Store;
+  void load();
   app.router = router;
   window.Auth = Auth;
   let identityLink = null;
@@ -42,7 +53,7 @@ window.addEventListener("DOMContentLoaded", () => {
     identityLink = link;
     void router.go(location.pathname, false);
   });
-  loadData();
+  void Menu.load().catch(error => console.error("Unable to load the menu.", error));
 
   const orderLink = document.querySelector(".order-link");
   const dropZone = document.querySelector(".site-header");
